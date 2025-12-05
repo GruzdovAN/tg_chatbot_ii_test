@@ -46,9 +46,12 @@ else
     if [ -t 0 ]; then
         # Интерактивный режим (Dev) - запускаем bash
         # --rm удалит контейнер после выхода, удобно для тестов
+        # --network host для удобного доступа к локальной БД на Linux
         docker run --rm \
          $MOUNTS \
+         --network host \
          --env-file $ENV_FILE \
+         --env CLICKHOUSE_HOST=localhost \
          --workdir /app \
          --name $CONTAINER_NAME \
          -it \
@@ -59,7 +62,9 @@ else
         # --restart unless-stopped перезапустит бота при падении
         docker run -d \
          $MOUNTS \
+         --network host \
          --env-file $ENV_FILE \
+         --env CLICKHOUSE_HOST=localhost \
          --workdir /app \
          --name $CONTAINER_NAME \
          --restart unless-stopped \
