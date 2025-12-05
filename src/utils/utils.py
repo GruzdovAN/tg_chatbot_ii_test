@@ -32,6 +32,7 @@ def calculate_llm_cost(input_tokens: int, output_tokens: int, model: str) -> flo
         # Gemini 2.0 Flash (Pricing approximate/preview, update as needed)
         # Assuming similar to Flash 1.5 or low cost
         "gemini-2.0-flash-thinking-exp": {"input": 0.0001, "output": 0.0004},
+        "gemini-2.5-flash": {"input": 0.0001, "output": 0.0004}, # Same assumption as Flash Thinking
     }
 
     costs = model_costs.get(model, {"input": 0.0, "output": 0.0})

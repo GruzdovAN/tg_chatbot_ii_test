@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS scam_messages (
     tool_calls String DEFAULT '',
     input_tokens Int32 DEFAULT 0,
     output_tokens Int32 DEFAULT 0,
-    cost Float32 DEFAULT 0.0,
+    cost Float64 DEFAULT 0.0,
     model String DEFAULT ''
 ) ENGINE = MergeTree()
 ORDER BY (chat_id, timestamp)
