@@ -1,7 +1,8 @@
-import asyncio
 import os
+
 import pytest
 from dotenv import load_dotenv
+
 from src.core.ai_engine import AIEngine, create_credentials
 
 # Load envs explicitly for test runner context if not already loaded
@@ -37,4 +38,5 @@ async def test_llm_auth_and_gen():
         
     except Exception as e:
         pytest.fail(f"Generation failed: {e}")
+
 

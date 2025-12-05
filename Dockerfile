@@ -32,3 +32,4 @@ COPY README.md .
 # Command to run the bot
 CMD ["uv", "run", "scripts/main.py"]
 
+

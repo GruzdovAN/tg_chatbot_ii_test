@@ -1,5 +1,9 @@
+import contextlib
+
 import pytest
+
 from src.bot.telegram_client import TelegramBot
+
 
 @pytest.mark.asyncio
 async def test_send_hello_to_dimed():
@@ -32,10 +36,8 @@ async def test_send_hello_to_dimed():
                 
         # Fallback: Search via get_entity (works for usernames, phone numbers, and sometimes names in contacts)
         if not target_entity:
-            try:
+            with contextlib.suppress(Exception):
                 target_entity = await bot.client.get_entity(target_name)
-            except Exception:
-                pass
                 
         if not target_entity:
             pytest.fail(f"User '{target_name}' not found in dialogs or contacts.")
@@ -46,4 +48,5 @@ async def test_send_hello_to_dimed():
     finally:
         if bot.client.is_connected():
             await bot.client.disconnect()
+
 

@@ -1,7 +1,8 @@
-import asyncio
 import os
+
 from dotenv import load_dotenv
 from google import genai
+
 from src.core.ai_engine import create_credentials
 
 load_dotenv("/home/agruzdov/.envs/.env")
@@ -33,4 +34,5 @@ def list_models():
 
 if __name__ == "__main__":
     list_models()
+
 

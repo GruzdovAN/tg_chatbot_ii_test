@@ -1,17 +1,16 @@
 import asyncio
 import logging
 import os
-import sys
 import random
-from datetime import datetime, timedelta
-from dotenv import load_dotenv
+import sys
+from datetime import datetime
 
 # Add project root to python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.bot.telegram_client import TelegramBot
 from src.core.config import config
-from src.core.prompts import STARTUP_TRIGGER_MESSAGE, PROACTIVE_TRIGGER_MESSAGE
+from src.core.prompts import PROACTIVE_TRIGGER_MESSAGE
 
 # Configure logging
 logging.basicConfig(

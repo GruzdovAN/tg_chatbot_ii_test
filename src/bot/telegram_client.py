@@ -2,7 +2,7 @@ import asyncio
 import logging
 import random
 
-from telethon import TelegramClient, events, types, errors
+from telethon import TelegramClient, errors, events, types
 
 from src.core.ai_engine import AIEngine
 from src.core.config import config
