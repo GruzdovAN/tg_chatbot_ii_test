@@ -10,4 +10,4 @@ htmlcov
 .coverage
 terminals
 *.log
-
+*.session
