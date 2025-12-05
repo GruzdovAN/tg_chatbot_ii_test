@@ -11,7 +11,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.bot.telegram_client import TelegramBot
 from src.core.config import config
-from src.core.prompts import STARTUP_TRIGGER_MESSAGE
+from src.core.prompts import STARTUP_TRIGGER_MESSAGE, PROACTIVE_TRIGGER_MESSAGE
 
 # Configure logging
 logging.basicConfig(
@@ -109,7 +109,7 @@ async def scheduler(bot: TelegramBot):
                     logger.info(f"Silence detected ({minutes_passed:.1f} min). Sending proactive message.")
                     
                     # Generate Nudge
-                    prompt = f"{STARTUP_TRIGGER_MESSAGE} (Прошло {int(minutes_passed)} минут тишины)"
+                    prompt = f"{PROACTIVE_TRIGGER_MESSAGE} (Прошло {int(minutes_passed)} минут тишины)"
                     await bot.send_proactive_ai_message(prompt)
             
         except asyncio.CancelledError:
