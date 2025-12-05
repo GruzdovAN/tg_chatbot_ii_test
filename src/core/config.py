@@ -1,8 +1,14 @@
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
-# Load .env from absolute path
-load_dotenv("/home/agruzdov/.envs/.env")
+# Try to load from specific path if it exists, otherwise trust system envs
+env_path = Path("/home/agruzdov/.envs/.env")
+if env_path.exists():
+    load_dotenv(env_path)
+else:
+    # Fallback: try loading .env from project root if present
+    load_dotenv()
 
 class Config:
     # Telegram
