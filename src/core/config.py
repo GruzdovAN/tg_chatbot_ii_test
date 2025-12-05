@@ -50,7 +50,7 @@ class Config:
     MAX_TYPING_DURATION = 10.0 # Max seconds to show typing status
     
     # Proactive Messaging
-    PROACTIVE_DELAY_MIN_MINUTES = 3
-    PROACTIVE_DELAY_MAX_MINUTES = 5
+    PROACTIVE_DELAY_MIN_MINUTES = int(os.getenv("PROACTIVE_DELAY_MIN_MINUTES", "120"))
+    PROACTIVE_DELAY_MAX_MINUTES = int(os.getenv("PROACTIVE_DELAY_MAX_MINUTES", "180"))
 
 config = Config()
