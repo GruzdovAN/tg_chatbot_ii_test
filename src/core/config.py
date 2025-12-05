@@ -32,7 +32,7 @@ class Config:
     # Vertex AI Credentials
     VERTEX_TYPE = os.getenv("VERTEX_TYPE")
     VERTEX_PRIVATE_KEY_ID = os.getenv("VERTEX_PRIVATE_KEY_ID")
-    VERTEX_PRIVATE_KEY = os.getenv("VERTEX_PRIVATE_KEY", "").replace('\\n', '\n')
+    VERTEX_PRIVATE_KEY = os.getenv("VERTEX_PRIVATE_KEY", "").strip('"').strip("'").replace('\\n', '\n')
     VERTEX_CLIENT_EMAIL = os.getenv("VERTEX_CLIENT_EMAIL")
     VERTEX_CLIENT_ID = os.getenv("VERTEX_CLIENT_ID")
     VERTEX_AUTH_URI = os.getenv("VERTEX_AUTH_URI")
