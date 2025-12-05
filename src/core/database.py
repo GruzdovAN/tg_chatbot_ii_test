@@ -1,15 +1,13 @@
 import asyncio
 import logging
-import os
 import pathlib
 from datetime import datetime
 from typing import Any
 
 import clickhouse_connect
 from clickhouse_connect.driver import Client
-from dotenv import load_dotenv
 
-load_dotenv("/home/agruzdov/.envs/.env")
+from src.core.config import config
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -17,12 +15,12 @@ logger = logging.getLogger(__name__)
 
 class AsyncClickHouseClient:
     def __init__(self):
-        self.host = os.getenv("CLICKHOUSE_HOST", "localhost")
-        self.port = int(os.getenv("CLICKHOUSE_PORT", "8123"))
-        self.user = os.getenv("CLICKHOUSE_USER", "default")
-        self.password = os.getenv("CLICKHOUSE_PASSWORD", "")
-        self.database = os.getenv("CLICKHOUSE_DB", "default")
-        self.secure = os.getenv("CLICKHOUSE_SECURE", "False").lower() == "true"
+        self.host = config.CLICKHOUSE_HOST
+        self.port = config.CLICKHOUSE_PORT
+        self.user = config.CLICKHOUSE_USER
+        self.password = config.CLICKHOUSE_PASSWORD
+        self.database = config.CLICKHOUSE_DB
+        self.secure = config.CLICKHOUSE_SECURE
         self._client: Client | None = None
 
     def _get_client(self) -> Client:

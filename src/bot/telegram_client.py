@@ -1,24 +1,22 @@
 import asyncio
 import logging
-import os
 import random
 
-from dotenv import load_dotenv
 from telethon import TelegramClient, events, types, errors
 
 from src.core.ai_engine import AIEngine
+from src.core.config import config
 from src.core.database import AsyncClickHouseClient
+from src.core.prompts import STARTUP_TRIGGER_MESSAGE
 from src.utils.utils import calculate_llm_cost
-
-load_dotenv("/home/agruzdov/.envs/.env")
 
 logger = logging.getLogger(__name__)
 
 class TelegramBot:
     def __init__(self):
-        self.api_id = int(os.getenv("API_ID_TG", "0"))
-        self.api_hash = os.getenv("API_HASH_TG")
-        self.target_user_id = os.getenv("TARGET_USER_ID") # ID or username of the scammer
+        self.api_id = config.API_ID_TG
+        self.api_hash = config.API_HASH_TG
+        self.target_user_id = config.TARGET_USER_ID
         
         if not self.api_id or not self.api_hash:
             raise ValueError("API_ID_TG and API_HASH_TG must be set in .env")
@@ -42,11 +40,85 @@ class TelegramBot:
         logger.info("Telegram Bot started.")
         logger.info(f"Monitoring messages from target: {self.target_user_id}")
         
+        # Run startup logic (analyze history and maybe send message)
+        await self.on_startup()
+        
         # Register event handlers
         self.client.add_event_handler(self.handle_new_message, events.NewMessage(incoming=True))
         
         # Run until disconnected
         await self.client.run_until_disconnected()
+
+    async def on_startup(self):
+        """Analyzes chat history on startup and proactively sends a message if needed."""
+        if not self.target_user_id:
+            logger.warning("Target user ID not set, skipping startup analysis.")
+            return
+
+        logger.info("Running startup analysis...")
+        # Delegate to the proactive message handler which shares logic
+        await self.send_proactive_ai_message(STARTUP_TRIGGER_MESSAGE, is_startup=True)
+
+    async def send_proactive_ai_message(self, system_prompt: str, is_startup: bool = False):
+        """
+        Generates and sends a message to the target based on a system trigger.
+        Used by Startup analysis and Scheduler (silence breaker).
+        """
+        async with self.processing_lock:
+            try:
+                # Retrieve History
+                history = await self.db.get_history(self.target_user_id, limit=20)
+                
+                if not history and not is_startup:
+                    # If scheduler runs but no history, weird.
+                    return
+                
+                # Call AI
+                response = await self.ai.generate_response(
+                    history=history,
+                    new_message=system_prompt
+                )
+                
+                reply_text = response["text"]
+                thinking = response["thinking"]
+                tool_calls = response["tool_calls"]
+                usage = response.get("usage", {})
+                
+                # Check SKIP
+                if not reply_text or reply_text.strip().upper() == "SKIP":
+                    logger.info(f"Model decided to skip proactive message. Thinking: {thinking[:50]}...")
+                    return
+
+                # Calculate Cost
+                input_tokens = usage.get("input_tokens", 0)
+                output_tokens = usage.get("output_tokens", 0)
+                model_name = usage.get("model", "")
+                cost = calculate_llm_cost(input_tokens, output_tokens, model_name)
+                
+                # Log thoughts
+                logger.info(f"Proactive thought: {thinking}")
+                logger.info(f"Proactive reply: {reply_text}")
+
+                # Log to DB
+                await self.db.insert_message(
+                    chat_id=self.target_user_id,
+                    sender="bot",
+                    content=reply_text,
+                    thinking_process=f"[PROACTIVE] {thinking}",
+                    tool_calls=tool_calls,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    cost=cost,
+                    model=model_name
+                )
+                
+                # Send to Telegram
+                entity = await self.client.get_entity(self.target_user_id)
+                await self.client.send_message(entity, reply_text)
+                logger.info(f"Sent proactive message: {reply_text} (Cost: ${cost:.6f})")
+
+            except Exception as e:
+                logger.error(f"Error sending proactive message: {e}", exc_info=True)
 
     async def handle_new_message(self, event: events.NewMessage.Event):
         """Handles incoming messages."""
@@ -91,8 +163,10 @@ class TelegramBot:
                 history = await self.db.get_history(chat_id, limit=20)
                 
                 # 3. Generate Response (Thinking...)
-                # Emulate reading time
-                await asyncio.sleep(random.uniform(2, 5))
+                # Emulate reading time (Configurable)
+                delay = random.uniform(config.REPLY_DELAY_MIN, config.REPLY_DELAY_MAX)
+                logger.info(f"Emulating reading time: {delay:.2f}s")
+                await asyncio.sleep(delay)
                 
                 # Send typing action
                 async with self.client.action(chat_id, 'typing'):
@@ -127,8 +201,9 @@ class TelegramBot:
                         model=model_name
                     )
                     
-                    # Emulate typing time based on length
-                    typing_delay = min(len(reply_text) * 0.1, 10) # 0.1 sec per char, max 10s
+                    # Emulate typing time based on length (Configurable)
+                    typing_delay = min(len(reply_text) * config.TYPING_SPEED_CHAR_SEC, config.MAX_TYPING_DURATION)
+                    logger.info(f"Emulating typing: {typing_delay:.2f}s")
                     await asyncio.sleep(typing_delay)
                     
                     # 4. Send Reply
@@ -142,7 +217,9 @@ class TelegramBot:
                 logger.error(f"Error handling message: {e}", exc_info=True)
 
     async def send_proactive_message(self, chat_id: int, text: str):
-        """Sends a message initiated by the bot (Scheduler)."""
+        """Sends a raw text message (legacy method)."""
+        # This method sends explicit text without AI generation.
+        # Renamed the AI one to send_proactive_ai_message
         async with self.processing_lock:
             try:
                  await self.client.send_message(chat_id, text)
@@ -150,7 +227,7 @@ class TelegramBot:
                     chat_id=chat_id,
                     sender="bot",
                     content=text,
-                    thinking_process="[Proactive Scheduler]"
+                    thinking_process="[Proactive Scheduler Raw]"
                 )
             except Exception as e:
                 logger.error(f"Error sending proactive message: {e}")

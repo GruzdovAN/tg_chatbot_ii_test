@@ -1,30 +1,63 @@
 import logging
-import os
 from typing import Any
 
-from dotenv import load_dotenv
 from google import genai
 from google.genai import types
+from google.oauth2 import service_account
 
-load_dotenv("/home/agruzdov/.envs/.env")
+from src.core.config import config
+from src.core.prompts import SYSTEM_INSTRUCTION
 
 logger = logging.getLogger(__name__)
 
+def create_credentials():
+    """Создает объект credentials из конфига"""
+    envs_dict = {
+        'type': config.VERTEX_TYPE,
+        'project_id': config.VERTEX_PROJECT_ID,
+        'private_key_id': config.VERTEX_PRIVATE_KEY_ID,
+        'private_key': config.VERTEX_PRIVATE_KEY,
+        'client_email': config.VERTEX_CLIENT_EMAIL,
+        'client_id': config.VERTEX_CLIENT_ID,
+        'auth_uri': config.VERTEX_AUTH_URI,
+        'token_uri': config.VERTEX_TOKEN_URI,
+        'auth_provider_x509_cert_url': config.VERTEX_AUTH_PROVIDER_X509_CERT_URL,
+        'client_x509_cert_url': config.VERTEX_CLIENT_X509_CERT_URL,
+        'universe_domain': config.VERTEX_UNIVERSE_DOMAIN
+    }
+    
+    try:
+        credentials = service_account.Credentials.from_service_account_info(
+            envs_dict,
+            scopes=['https://www.googleapis.com/auth/cloud-platform']
+        )
+        return credentials
+    except Exception as e:
+        logger.error(f"Failed to create credentials from config: {e}")
+        raise
+
 class AIEngine:
     def __init__(self):
-        self.project_id = os.getenv("VERTEX_PROJECT_ID")
-        self.location = os.getenv("VERTEX_LOCATION", "us-central1")
+        self.project_id = config.VERTEX_PROJECT_ID
+        self.location = config.VERTEX_LOCATION
         
         if not self.project_id:
-            logger.warning("VERTEX_PROJECT_ID not set. AI Engine might fail if not using default credentials.")
+            logger.warning("VERTEX_PROJECT_ID not set. AI Engine might fail.")
+
+        try:
+            self.credentials = create_credentials()
+        except Exception as e:
+            logger.error(f"Credential creation failed: {e}")
+            self.credentials = None
 
         self.client = genai.Client(
             vertexai=True,
             project=self.project_id,
-            location=self.location
+            location=self.location,
+            credentials=self.credentials
         )
         
-        self.model_id = "gemini-2.0-flash-thinking-exp" # Or gemini-2.5-flash if available/aliased
+        self.model_id = config.MODEL_ID
         
         # Configure tools (Code Execution)
         self.tools = [
@@ -60,46 +93,18 @@ class AIEngine:
                                 media_content: Any | None = None) -> dict[str, Any]:
         """
         Generates a response from Gemini with thinking and code execution.
-        
-        Args:
-            history: List of previous messages [{'role': 'user'|'model', 'parts': [...]}]
-            new_message: The new user message text.
-            media_content: Optional image/audio bytes or object.
-            
-        Returns:
-            Dict with 'text', 'thinking', 'tool_calls', 'usage'
         """
         
-        # Prepare content
-        # contents = []
-        
-        # Convert history to Gemini format if needed
-        # Assuming history is already in a compatible format or simplified
-        # Simplification: we reconstruct the chat history for the request
-        
-        # System Prompt injection (as the first message or system instruction)
-        system_instruction = """
-        Ты — наивный пользователь Telegram, который общается с мошенником (скамером).
-        Твоя цель — максимально затянуть диалог, притворяться глупым, задавать уточняющие вопросы, 
-        "путать" кнопки и данные. 
-        НИКОГДА не признавайся, что ты бот.
-        Ты можешь придумывать фейковые данные (имена, номера карт), чтобы скамер верил.
-        Используй Code Execution для генерации валидных данных (например, номер карты с правильным Luhn algorithm), 
-        чтобы скамер не заподозрил неладное.
-        """
-        
+        # System Prompt injection
         formatted_history = []
         for msg in history:
             role = "user" if msg['sender'] == 'scammer' else "model"
             parts = [types.Part(text=msg['content'])]
-            # If there was media in history, we might skip re-uploading it for now due to complexity,
-            # or assume text context is enough. Ideally we'd cache content.
             formatted_history.append(types.Content(role=role, parts=parts))
             
         # Add new message
         new_parts = [types.Part(text=new_message)]
         if media_content:
-             # Assuming media_content is a Part object or similar
              new_parts.append(media_content)
              
         formatted_history.append(types.Content(role="user", parts=new_parts))
@@ -108,13 +113,12 @@ class AIEngine:
             tools=self.tools,
             safety_settings=self.safety_settings,
             thinking_config=self.thinking_config,
-            system_instruction=system_instruction,
+            system_instruction=SYSTEM_INSTRUCTION,
             temperature=0.7
         )
 
         try:
             # Use async generation
-            # google-genai SDK supports async via .aio
             response = await self.client.aio.models.generate_content(
                 model=self.model_id,
                 contents=formatted_history,
@@ -123,18 +127,13 @@ class AIEngine:
             
             # Extract Thinking Process
             thinking = ""
-            # In 2.5/Thinking models, thoughts might be in candidates[0].content.parts 
-            # marked with thought=True or distinct part type.
-            # Need to check SDK specific response structure for thinking.
-            # For now, we'll iterate parts and check for 'thought' attribute if available, or text.
-            
             text_response = ""
             tool_calls_log = ""
             
             if response.candidates:
                 candidate = response.candidates[0]
                 for part in candidate.content.parts:
-                    if hasattr(part, 'thought') and part.thought: # Hypothetical attribute based on description
+                    if hasattr(part, 'thought') and part.thought:
                         thinking += part.text + "\n"
                     elif part.text:
                          text_response += part.text
@@ -142,10 +141,6 @@ class AIEngine:
                          tool_calls_log += f"Code: {part.executable_code.code}\n"
                     elif part.code_execution_result:
                          tool_calls_log += f"Result: {part.code_execution_result.output}\n"
-            
-            # Fallback if thought is not separated (sometimes it's just text)
-            # But thinking models usually return a specific structure. 
-            # If 'thinking' is empty, we might assume it wasn't captured or mixed.
             
             # usage metadata extraction
             input_tokens = 0
