@@ -28,12 +28,9 @@ async def scheduler(bot: TelegramBot):
     """
     logger.info("Scheduler started.")
     
-    # State to track when we should check next
-    next_check_time = datetime.now() + timedelta(minutes=1)
-    
-    # Tracks if we have already sent a proactive message after the last interaction
-    # To prevent spamming "Are you there?" repeatedly without reply
-    last_message_was_proactive = False 
+    # State to track last time we TRIGGERED a proactive message
+    # This prevents rapid re-triggering even if DB is lagging
+    last_trigger_time = datetime.min
 
     while True:
         try:
@@ -57,42 +54,22 @@ async def scheduler(bot: TelegramBot):
             # If last message was from BOT, and time passed > interval, we might want to nudge.
             
             if last_sender == 'bot':
-                # Calculate time since last message
+                # Calculate time since last DB message
                 time_diff = datetime.now() - last_time
                 minutes_passed = time_diff.total_seconds() / 60
                 
-                # Determine dynamic threshold (random between MIN and MAX)
-                # We regenerate this threshold each time or keep it? 
-                # Simpler: check if minutes_passed > random(MIN, MAX)
-                # But this runs every minute. We need a target time.
-                
-                # Better logic:
-                # If we just replied (minutes_passed is small), set a target "nudge time".
-                # If we passed "nudge time" AND we haven't nudged yet, do it.
-                
-                # For simplicity in this loop:
+                # Calculate time since last TRIGGER (memory state)
+                # If we triggered less than X minutes ago, don't trigger again.
+                # Use a safety buffer (e.g. 2 minutes) to allow DB to update.
+                time_since_trigger = datetime.now() - last_trigger_time
+                if time_since_trigger.total_seconds() < 120: 
+                    continue
+
+                # Threshold check
                 threshold = random.uniform(config.PROACTIVE_DELAY_MIN_MINUTES, config.PROACTIVE_DELAY_MAX_MINUTES)
                 
                 if minutes_passed > threshold:
-                    # Check if we already nudged recently to avoid loop
-                    # We can check DB history again for "Proactive" marker or just logic state.
-                    # Let's look at the last message content or metadata.
-                    # If we just sent a nudge, we shouldn't send another one immediately.
-                    # Assumption: If minutes_passed > threshold, it means we sent a message X mins ago.
-                    # If that message WAS a nudge, we wait longer?
-                    # User req: "если ответа нет, то отправляется рандомно от 3 до 5 минут, главное не дублировать"
-                    
-                    # To avoid duplicating (sending multiple nudges for the same silence period),
-                    # we need to know if the *previous* silence was already handled.
-                    # If minutes_passed is HUGE (e.g. 10 mins), it means we sent msg 10 mins ago.
-                    # If we send a new one now, minutes_passed becomes 0.
-                    # So the logic "send if > threshold" is self-correcting (it resets timer).
-                    
-                    # RISK: If we send "Are you there?" and wait 3 mins, we send "Are you there?" again.
-                    # We need to prevent this chain spam if scammer ignores us completely.
-                    # Maybe limit proactive messages to 1 per scammer-turn?
-                    
-                    # Strategy: Check if the last 3 messages are ALL from 'bot'. If so, stop nudging.
+                    # Check for consecutive messages to prevent infinite spam loop
                     full_history = await bot.db.get_history(bot.target_user_id, limit=3)
                     consecutive_bot_msgs = 0
                     for m in reversed(full_history):
@@ -103,13 +80,16 @@ async def scheduler(bot: TelegramBot):
                             
                     if consecutive_bot_msgs >= 2:
                         # We already sent a reply + a nudge (or 2 nudges). Stop.
-                        # logger.info("Too many consecutive bot messages. Waiting for scammer.")
                         continue
 
                     logger.info(f"Silence detected ({minutes_passed:.1f} min). Sending proactive message.")
                     
                     # Generate Nudge
                     prompt = f"{PROACTIVE_TRIGGER_MESSAGE} (Прошло {int(minutes_passed)} минут тишины)"
+                    
+                    # Update trigger time BEFORE sending to prevent race conditions
+                    last_trigger_time = datetime.now()
+                    
                     await bot.send_proactive_ai_message(prompt)
             
         except asyncio.CancelledError:
@@ -119,7 +99,7 @@ async def scheduler(bot: TelegramBot):
             await asyncio.sleep(60)
 
 async def main():
-    load_dotenv("/home/agruzdov/.envs/.env")
+    # load_dotenv("/home/agruzdov/.envs/.env") # Handled by src.core.config
     
     bot = TelegramBot()
     
@@ -130,7 +110,8 @@ async def main():
         await bot.start()
     finally:
         scheduler_task.cancel()
-        await bot.db._client.close() if bot.db._client else None
+        if bot.db._client:
+            await bot.db._client.close()
 
 if __name__ == '__main__':
     try:
