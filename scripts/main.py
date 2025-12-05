@@ -30,6 +30,9 @@ async def scheduler(bot: TelegramBot):
     # State to track last time we TRIGGERED a proactive message
     # This prevents rapid re-triggering even if DB is lagging
     last_trigger_time = datetime.min
+    
+    # NEW: Track the content of the last proactive message to avoid duplicates
+    last_proactive_content = ""
 
     while True:
         try:
@@ -53,15 +56,17 @@ async def scheduler(bot: TelegramBot):
             # If last message was from BOT, and time passed > interval, we might want to nudge.
             
             if last_sender == 'bot':
+                # Check in-memory state first (more reliable than DB lag)
+                time_since_trigger = datetime.now() - last_trigger_time
+                
                 # Calculate time since last DB message
                 time_diff = datetime.now() - last_time
                 minutes_passed = time_diff.total_seconds() / 60
                 
                 # Calculate time since last TRIGGER (memory state)
                 # If we triggered less than X minutes ago, don't trigger again.
-                # Use a safety buffer (e.g. 2 minutes) to allow DB to update.
-                time_since_trigger = datetime.now() - last_trigger_time
-                if time_since_trigger.total_seconds() < 120: 
+                # Use a large buffer (e.g. 10 minutes) to absolutely prevent spam loops
+                if time_since_trigger.total_seconds() < 600: 
                     continue
 
                 # Threshold check
@@ -69,7 +74,7 @@ async def scheduler(bot: TelegramBot):
                 
                 if minutes_passed > threshold:
                     # Check for consecutive messages to prevent infinite spam loop
-                    full_history = await bot.db.get_history(bot.target_user_id, limit=3)
+                    full_history = await bot.db.get_history(bot.target_user_id, limit=5)
                     consecutive_bot_msgs = 0
                     for m in reversed(full_history):
                         if m['sender'] == 'bot':
@@ -89,7 +94,10 @@ async def scheduler(bot: TelegramBot):
                     # Update trigger time BEFORE sending to prevent race conditions
                     last_trigger_time = datetime.now()
                     
-                    await bot.send_proactive_ai_message(prompt)
+                    # Send message and capture content
+                    sent_text = await bot.send_proactive_ai_message(prompt, last_content_check=last_proactive_content)
+                    if sent_text:
+                        last_proactive_content = sent_text
             
         except asyncio.CancelledError:
             break

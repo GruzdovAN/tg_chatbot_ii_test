@@ -59,10 +59,13 @@ class TelegramBot:
         # Delegate to the proactive message handler which shares logic
         await self.send_proactive_ai_message(STARTUP_TRIGGER_MESSAGE, is_startup=True)
 
-    async def send_proactive_ai_message(self, system_prompt: str, is_startup: bool = False):
+    async def send_proactive_ai_message(
+        self, system_prompt: str, is_startup: bool = False, last_content_check: str = ""
+    ):
         """
         Generates and sends a message to the target based on a system trigger.
         Used by Startup analysis and Scheduler (silence breaker).
+        Returns the text of the sent message, or None if skipped/failed.
         """
         async with self.processing_lock:
             try:
@@ -71,7 +74,7 @@ class TelegramBot:
                 
                 if not history and not is_startup:
                     # If scheduler runs but no history, weird.
-                    return
+                    return None
                 
                 # Call AI
                 response = await self.ai.generate_response(
@@ -79,15 +82,24 @@ class TelegramBot:
                     new_message=system_prompt
                 )
                 
-                reply_text = response["text"]
-                thinking = response["thinking"]
-                tool_calls = response["tool_calls"]
+                if not response:
+                    logger.warning("AI returned empty response (error occurred). Staying silent.")
+                    return None
+
+                reply_text = response.get("text", "")
+                thinking = response.get("thinking", "")
+                tool_calls = response.get("tool_calls", "")
                 usage = response.get("usage", {})
                 
-                # Check SKIP
+                # Check SKIP or Empty
                 if not reply_text or reply_text.strip().upper() == "SKIP":
                     logger.info(f"Model decided to skip proactive message. Thinking: {thinking[:50]}...")
-                    return
+                    return None
+                    
+                # Check Duplicate (Scheduler passed the last content it sent)
+                if last_content_check and reply_text.strip() == last_content_check.strip():
+                    logger.warning(f"Generated duplicate proactive message: '{reply_text}'. Skipping.")
+                    return None
 
                 # Calculate Cost
                 input_tokens = usage.get("input_tokens", 0)
@@ -116,9 +128,12 @@ class TelegramBot:
                 entity = await self.client.get_entity(self.target_user_id)
                 await self.client.send_message(entity, reply_text)
                 logger.info(f"Sent proactive message: {reply_text} (Cost: ${cost:.6f})")
+                
+                return reply_text
 
             except Exception as e:
                 logger.error(f"Error sending proactive message: {e}", exc_info=True)
+                return None
 
     async def handle_new_message(self, event: events.NewMessage.Event):
         """Handles incoming messages."""
@@ -177,9 +192,13 @@ class TelegramBot:
                         # media_content=...
                     )
                     
-                    reply_text = response["text"]
-                    thinking = response["thinking"]
-                    tool_calls = response["tool_calls"]
+                    if not response:
+                        logger.warning("AI returned empty response. Staying silent.")
+                        return
+
+                    reply_text = response.get("text", "")
+                    thinking = response.get("thinking", "")
+                    tool_calls = response.get("tool_calls", "")
                     usage = response.get("usage", {})
                     
                     # Calculate Cost

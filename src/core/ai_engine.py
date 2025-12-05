@@ -90,9 +90,10 @@ class AIEngine:
     async def generate_response(self, 
                                 history: list[dict[str, Any]], 
                                 new_message: str,
-                                media_content: Any | None = None) -> dict[str, Any]:
+                                media_content: Any | None = None) -> dict[str, Any] | None:
         """
         Generates a response from Gemini with thinking and code execution.
+        Returns None or empty dict if generation fails.
         """
         
         # System Prompt injection
@@ -162,13 +163,5 @@ class AIEngine:
 
         except Exception as e:
             logger.error(f"Error generating response: {e}")
-            return {
-                "text": "Ой, что-то интернет тупит... Сейчас перепроверю.",
-                "thinking": f"Error: {e}",
-                "tool_calls": "",
-                "usage": {
-                    "input_tokens": 0,
-                    "output_tokens": 0,
-                    "model": self.model_id
-                }
-            }
+            # Return empty dict to indicate failure without fallback text
+            return {}
