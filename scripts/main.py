@@ -1,9 +1,11 @@
 import asyncio
+import json
 import logging
 import os
 import random
 import sys
 from datetime import datetime
+from pathlib import Path
 
 # Add project root to python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -19,6 +21,25 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+STATE_FILE = Path("scheduler_state.json")
+
+def load_last_trigger_time() -> datetime:
+    if STATE_FILE.exists():
+        try:
+            data = json.loads(STATE_FILE.read_text())
+            ts = data.get("last_trigger_time")
+            if ts:
+                return datetime.fromisoformat(ts)
+        except Exception as e:
+            logger.error(f"Failed to load scheduler state: {e}")
+    return datetime.min
+
+def save_last_trigger_time(dt: datetime):
+    try:
+        STATE_FILE.write_text(json.dumps({"last_trigger_time": dt.isoformat()}))
+    except Exception as e:
+        logger.error(f"Failed to save scheduler state: {e}")
+
 async def scheduler(bot: TelegramBot):
     """
     Background task to send proactive messages if scammer is silent.
@@ -28,8 +49,9 @@ async def scheduler(bot: TelegramBot):
     logger.info("Scheduler started.")
     
     # State to track last time we TRIGGERED a proactive message
-    # This prevents rapid re-triggering even if DB is lagging
-    last_trigger_time = datetime.min
+    # Load from file to persist across restarts
+    last_trigger_time = load_last_trigger_time()
+    logger.info(f"Loaded last trigger time: {last_trigger_time}")
     
     # NEW: Track the content of the last proactive message to avoid duplicates
     last_proactive_content = ""
@@ -44,6 +66,15 @@ async def scheduler(bot: TelegramBot):
                 
             # Logic:
             # 1. Get last message from DB
+            # Check in-memory state first (more reliable than DB lag)
+            time_since_trigger = datetime.now() - last_trigger_time
+            
+            # Calculate time since last TRIGGER (memory/file state)
+            # If we triggered less than X minutes ago, don't trigger again.
+            # Use a large buffer (e.g. 10 minutes) to absolutely prevent spam loops
+            if time_since_trigger.total_seconds() < 600: 
+                continue
+
             history = await bot.db.get_history(bot.target_user_id, limit=1)
             if not history:
                 continue
@@ -56,19 +87,10 @@ async def scheduler(bot: TelegramBot):
             # If last message was from BOT, and time passed > interval, we might want to nudge.
             
             if last_sender == 'bot':
-                # Check in-memory state first (more reliable than DB lag)
-                time_since_trigger = datetime.now() - last_trigger_time
-                
                 # Calculate time since last DB message
                 time_diff = datetime.now() - last_time
                 minutes_passed = time_diff.total_seconds() / 60
                 
-                # Calculate time since last TRIGGER (memory state)
-                # If we triggered less than X minutes ago, don't trigger again.
-                # Use a large buffer (e.g. 10 minutes) to absolutely prevent spam loops
-                if time_since_trigger.total_seconds() < 600: 
-                    continue
-
                 # Threshold check
                 threshold = random.uniform(config.PROACTIVE_DELAY_MIN_MINUTES, config.PROACTIVE_DELAY_MAX_MINUTES)
                 
@@ -93,6 +115,7 @@ async def scheduler(bot: TelegramBot):
                     
                     # Update trigger time BEFORE sending to prevent race conditions
                     last_trigger_time = datetime.now()
+                    save_last_trigger_time(last_trigger_time)
                     
                     # Send message and capture content
                     sent_text = await bot.send_proactive_ai_message(prompt, last_content_check=last_proactive_content)

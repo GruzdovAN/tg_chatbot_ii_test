@@ -114,11 +114,12 @@ class AsyncClickHouseClient:
 
     async def get_history(self, chat_id: int, limit: int = 100) -> list[dict[str, Any]]:
         """Retrieves chat history."""
+        # Get N latest messages
         query = """
         SELECT timestamp, sender, content, media_type, thinking_process, tool_calls 
         FROM scam_messages 
         WHERE chat_id = %(chat_id)d 
-        ORDER BY timestamp ASC
+        ORDER BY timestamp DESC
         LIMIT %(limit)d
         """
         
@@ -134,4 +135,6 @@ class AsyncClickHouseClient:
                 'thinking_process': row[4],
                 'tool_calls': row[5]
             })
-        return history
+        
+        # Return in chronological order (oldest to newest)
+        return list(reversed(history))
