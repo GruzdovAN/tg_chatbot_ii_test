@@ -10,9 +10,8 @@ services:
       # Load environment variables from the host
       - /home/agruzdov/.envs/.env
     environment:
-      # Override database host to point to the host machine or another container
-      # If ClickHouse is on host, use host.docker.internal (on Mac/Win) or 172.17.0.1 (Linux default gateway)
-      # Or use "network_mode: host" on Linux
-      - CLICKHOUSE_HOST=172.17.0.1
-    # network_mode: host # Uncomment this on Linux to access host ClickHouse easily
-
+      # We use network_mode: host, so localhost points to the host machine
+      - CLICKHOUSE_HOST=localhost
+    
+    # Use host network driver to access local ClickHouse easily on Linux
+    network_mode: host

@@ -44,8 +44,8 @@ class Config:
     MODEL_ID = "gemini-2.5-flash"
     
     # Bot Behavior
-    REPLY_DELAY_MIN = 2.0  # Min seconds to wait before typing
-    REPLY_DELAY_MAX = 5.0  # Max seconds to wait before typing
+    REPLY_DELAY_MIN = 10.0  # Min seconds to wait before typing
+    REPLY_DELAY_MAX = 60.0  # Max seconds to wait before typing
     TYPING_SPEED_CHAR_SEC = 0.1 # Seconds per character for typing emulation
     MAX_TYPING_DURATION = 10.0 # Max seconds to show typing status
     
