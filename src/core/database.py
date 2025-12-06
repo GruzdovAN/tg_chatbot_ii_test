@@ -959,6 +959,93 @@ class AsyncClickHouseClient:
             logger.error(f"Error getting chat history for account {account_id}: {e}")
             return []
 
+    async def check_message_exists(self, account_id: int, message_id: int) -> bool:
+        """Checks if a message with given message_id already exists for an account."""
+        try:
+            query = (
+                f"SELECT count() FROM chat_history "
+                f"WHERE account_id = {account_id} AND message_id = {message_id}"
+            )
+            rows = await self.query(query)
+            return rows[0][0] > 0 if rows else False
+        except Exception as e:
+            logger.error(f"Error checking message existence: {e}")
+            return False
+
+    async def insert_chat_history_batch(
+        self,
+        messages: list[dict],
+    ) -> int:
+        """Inserts multiple messages into chat_history in batch."""
+        if not messages:
+            return 0
+
+        try:
+            def _insert_batch():
+                client = self._get_client()
+                data = []
+                for msg in messages:
+                    content_esc = msg["content"].replace("'", "\\'")
+                    thinking_esc = msg.get("thinking_process", "").replace("'", "\\'")
+                    tool_calls_esc = msg.get("tool_calls", "").replace("'", "\\'")
+                    media_file_id_esc = msg.get("media_file_id", "").replace("'", "\\'")
+                    media_path_esc = msg.get("media_path", "").replace("'", "\\'")
+                    forwarded_from_esc = msg.get("forwarded_from", "").replace("'", "\\'")
+
+                    sender_enum = "user" if msg["sender"] in ("user", "scammer") else "agent"
+
+                    data.append([
+                        0,  # id
+                        msg["account_id"],
+                        msg["timestamp"],
+                        sender_enum,
+                        content_esc,
+                        msg.get("media_type", "text"),
+                        media_file_id_esc,
+                        media_path_esc,
+                        msg.get("message_id", 0),
+                        1 if msg.get("is_forwarded", False) else 0,
+                        forwarded_from_esc,
+                        thinking_esc,
+                        tool_calls_esc,
+                        msg.get("input_tokens", 0),
+                        msg.get("output_tokens", 0),
+                        msg.get("cost", 0.0),
+                        msg.get("model", ""),
+                        None,  # exported_at
+                    ])
+
+                client.insert(
+                    "chat_history",
+                    data,
+                    column_names=[
+                        "id",
+                        "account_id",
+                        "timestamp",
+                        "sender",
+                        "content",
+                        "media_type",
+                        "media_file_id",
+                        "media_path",
+                        "message_id",
+                        "is_forwarded",
+                        "forwarded_from",
+                        "thinking_process",
+                        "tool_calls",
+                        "input_tokens",
+                        "output_tokens",
+                        "cost",
+                        "model",
+                        "exported_at",
+                    ],
+                )
+
+            await asyncio.to_thread(_insert_batch)
+            return len(messages)
+        except Exception as e:
+            logger.error(f"Error inserting chat history batch: {e}")
+            return 0
+
     async def mark_history_exported(self, account_id: int, exported_at: datetime | None = None) -> bool:
         """Marks chat history as exported for an account."""
         try:
