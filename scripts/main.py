@@ -4,7 +4,7 @@ import logging
 import os
 import random
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # Add project root to python path
@@ -15,6 +15,7 @@ from src.core.config import config
 from src.core.prompts import PROACTIVE_TRIGGER_MESSAGE
 
 # Configure logging
+logging.getLogger('telethon').setLevel(logging.WARNING) # Silence telethon noise
 logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     level=logging.INFO
@@ -43,60 +44,55 @@ def save_last_trigger_time(dt: datetime):
 async def scheduler(bot: TelegramBot):
     """
     Background task to send proactive messages if scammer is silent.
-    Checks every minute. If silent for random(3, 5) minutes since last BOT message,
-    triggers AI to generate a follow-up.
+    Iterates over all active chats in bot.chat_states.
     """
-    logger.info("Scheduler started.")
+    logger.info("Scheduler started (Multi-Chat Event-Driven mode).")
     
-    # State to track last time we TRIGGERED a proactive message
-    # Load from file to persist across restarts
+    # We use a global cooldown per bot instance, or per chat?
+    # Per chat makes more sense for multi-user support, BUT for safety (API limits/cost) maybe global too.
+    # Let's stick to per-chat logic but reuse the global trigger time for safety if needed.
+    # Actually, let's track last_trigger per chat in memory too? Or just use the DB timestamp.
+    # Using global last_trigger_time from file is a good safety net for the whole bot.
+    
     last_trigger_time = load_last_trigger_time()
-    logger.info(f"Loaded last trigger time: {last_trigger_time}")
-    
-    # NEW: Track the content of the last proactive message to avoid duplicates
-    last_proactive_content = ""
+    last_proactive_content = "" # Should also be per chat ideally, but global is safer against dupes across chats
 
     while True:
         try:
             # Sleep for a minute
             await asyncio.sleep(60)
             
-            if not bot.target_user_id:
-                continue
-                
-            # Logic:
-            # 1. Get last message from DB
-            # Check in-memory state first (more reliable than DB lag)
-            time_since_trigger = datetime.now() - last_trigger_time
-            
-            # Calculate time since last TRIGGER (memory/file state)
-            # If we triggered less than X minutes ago, don't trigger again.
-            # Use a large buffer (e.g. 10 minutes) to absolutely prevent spam loops
-            if time_since_trigger.total_seconds() < 600: 
+            # Check Global Cooldown (prevent massive spam burst across all chats)
+            # If we triggered ANY proactive message less than 1 minute ago, wait.
+            # This spreads out load.
+            if (datetime.now() - last_trigger_time).total_seconds() < 60: 
                 continue
 
-            history = await bot.db.get_history(bot.target_user_id, limit=1)
-            if not history:
+            # Iterate over a COPY of items to avoid modification during iteration
+            # (though keys shouldn't change often, it's safer)
+            current_chats = list(bot.chat_states.items())
+            
+            if not current_chats:
+                logger.info("Scheduler: No active chats found in state.")
                 continue
+            else:
+                # Debug dump of chat states
+                log_msg = "Scheduler State Dump:\n"
+                for chat_id, state in current_chats:
+                    log_msg += f"  - Chat {chat_id}: Sender={state.get('last_sender')}, Next Check={state.get('next_check_time')}\n"
+                logger.info(log_msg.strip())
+
+            for chat_id, state in current_chats:
+                next_check = state.get("next_check_time")
                 
-            last_msg = history[-1]
-            last_sender = last_msg['sender']
-            last_time = last_msg['timestamp']
-            
-            # If last message was from SCAMMER, we are fine (bot should have replied or is thinking)
-            # If last message was from BOT, and time passed > interval, we might want to nudge.
-            
-            if last_sender == 'bot':
-                # Calculate time since last DB message
-                time_diff = datetime.now() - last_time
-                minutes_passed = time_diff.total_seconds() / 60
+                if not next_check:
+                    continue
                 
-                # Threshold check
-                threshold = random.uniform(config.PROACTIVE_DELAY_MIN_MINUTES, config.PROACTIVE_DELAY_MAX_MINUTES)
-                
-                if minutes_passed > threshold:
-                    # Check for consecutive messages to prevent infinite spam loop
-                    full_history = await bot.db.get_history(bot.target_user_id, limit=5)
+                if datetime.now() > next_check:
+                    logger.info(f"[Chat {chat_id}] Target time {next_check.strftime('%H:%M:%S')} reached. Checking history...")
+                    
+                    # Double check consecutive messages
+                    full_history = await bot.db.get_history(chat_id, limit=5)
                     consecutive_bot_msgs = 0
                     for m in reversed(full_history):
                         if m['sender'] == 'bot':
@@ -105,23 +101,35 @@ async def scheduler(bot: TelegramBot):
                             break
                             
                     if consecutive_bot_msgs >= 2:
-                        # We already sent a reply + a nudge (or 2 nudges). Stop.
+                        logger.info(f"[Chat {chat_id}] Too many consecutive bot messages. Skipping and cancelling schedule.")
+                        state["next_check_time"] = None
                         continue
 
-                    logger.info(f"Silence detected ({minutes_passed:.1f} min). Sending proactive message.")
-                    
                     # Generate Nudge
+                    minutes_passed = 0
+                    last_msg_time = state.get("last_message_time")
+                    if last_msg_time:
+                        minutes_passed = (datetime.now() - last_msg_time).total_seconds() / 60
+                    
                     prompt = f"{PROACTIVE_TRIGGER_MESSAGE} (Прошло {int(minutes_passed)} минут тишины)"
                     
-                    # Update trigger time BEFORE sending to prevent race conditions
+                    # Update GLOBAL trigger time
                     last_trigger_time = datetime.now()
                     save_last_trigger_time(last_trigger_time)
                     
-                    # Send message and capture content
-                    sent_text = await bot.send_proactive_ai_message(prompt, last_content_check=last_proactive_content)
+                    # Send message (updates chat state internally)
+                    # Note: send_proactive_ai_message needs to accept chat_id now!
+                    sent_text = await bot.send_proactive_ai_message(prompt, is_startup=False, last_content_check=last_proactive_content, chat_id=chat_id)
+                    
                     if sent_text:
                         last_proactive_content = sent_text
-            
+                    
+                    # Reset schedule after triggering
+                    state["next_check_time"] = None
+                    
+                    # Break loop to respect global cooldown (wait 60s before checking next chat)
+                    break 
+
         except asyncio.CancelledError:
             break
         except Exception as e:

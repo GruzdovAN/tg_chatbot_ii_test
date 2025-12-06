@@ -61,8 +61,12 @@ class AsyncClickHouseClient:
         if not sql_path.exists():
             raise FileNotFoundError(f"Schema file not found at {sql_path}")
             
+        # Split SQL by semicolon to execute multiple statements
         create_table_sql = sql_path.read_text()
-        await self.execute(create_table_sql)
+        statements = [s.strip() for s in create_table_sql.split(';') if s.strip()]
+        
+        for stmt in statements:
+            await self.execute(stmt)
         
         # Check if columns exist (migration logic)
         # This ensures we add columns if the table was created with an older schema
@@ -70,12 +74,124 @@ class AsyncClickHouseClient:
             "ALTER TABLE scam_messages ADD COLUMN IF NOT EXISTS input_tokens Int32 DEFAULT 0",
             "ALTER TABLE scam_messages ADD COLUMN IF NOT EXISTS output_tokens Int32 DEFAULT 0",
             "ALTER TABLE scam_messages ADD COLUMN IF NOT EXISTS cost Float32 DEFAULT 0.0",
-            "ALTER TABLE scam_messages ADD COLUMN IF NOT EXISTS model String DEFAULT ''"
+            "ALTER TABLE scam_messages ADD COLUMN IF NOT EXISTS model String DEFAULT ''",
+            "ALTER TABLE scam_targets ADD COLUMN IF NOT EXISTS target_role String DEFAULT 'scammer'",
+            "ALTER TABLE scam_targets ADD COLUMN IF NOT EXISTS context_log String DEFAULT ''"
         ]
         for alter in alter_columns:
              await self.execute(alter)
 
         logger.info("Database schema initialized.")
+        
+        # Migrate targets from .env to DB
+        await self.migrate_env_targets()
+
+    async def migrate_env_targets(self):
+        """Migrates TARGET_USER_IDS from config to scam_targets table."""
+        if not config.TARGET_USER_IDS:
+            return
+            
+        logger.info(f"Migrating {len(config.TARGET_USER_IDS)} targets from .env to DB...")
+        
+        # Check if exists first.
+        try:
+            existing_ids_rows = await self.query("SELECT chat_id FROM scam_targets")
+            existing_ids = {row[0] for row in existing_ids_rows}
+        except Exception:
+            existing_ids = set()
+        
+        new_targets = []
+        for tid in config.TARGET_USER_IDS:
+            if tid not in existing_ids:
+                new_targets.append([
+                    tid, 
+                    '', # username unknown
+                    'active', 
+                    'default',
+                    'scammer',
+                    '', 
+                    datetime.now(), 
+                    'Imported from .env'
+                ])
+        
+        if new_targets:
+            def _insert():
+                client = self._get_client()
+                client.insert('scam_targets', new_targets, column_names=[
+                    'chat_id', 'username', 'status', 'persona', 'target_role', 'context_log', 'created_at', 'notes'
+                ])
+            await asyncio.to_thread(_insert)
+            logger.info(f"Migrated {len(new_targets)} new targets.")
+        else:
+            logger.info("No new targets to migrate.")
+
+    async def get_active_targets(self) -> list[dict[str, Any]]:
+        """Returns a list of active targets with their settings."""
+        try:
+            query = "SELECT chat_id, persona FROM scam_targets WHERE status = 'active'"
+            rows = await self.query(query)
+            return [{'chat_id': r[0], 'persona': r[1]} for r in rows]
+        except Exception:
+            return []
+
+    async def get_target_persona(self, chat_id: int) -> str:
+        """Gets persona for a specific target."""
+        try:
+            query = f"SELECT persona FROM scam_targets WHERE chat_id = {chat_id}"
+            rows = await self.query(query)
+            if rows:
+                return rows[0][0]
+        except Exception:
+            pass
+        return 'default'
+
+    async def get_target_info(self, chat_id: int) -> dict[str, Any] | None:
+        """Returns full target info: status, persona, target_role, context_log, generated_system_prompt."""
+        try:
+            query = f"SELECT status, persona, target_role, context_log, generated_system_prompt FROM scam_targets WHERE chat_id = {chat_id}"
+            rows = await self.query(query)
+            if rows:
+                return {
+                    "status": rows[0][0],
+                    "persona": rows[0][1],
+                    "target_role": rows[0][2],
+                    "context_log": rows[0][3],
+                    "generated_system_prompt": rows[0][4]
+                }
+        except Exception as e:
+            logger.error(f"Error getting target info for {chat_id}: {e}")
+        return None
+
+    async def update_target_context(self, chat_id: int, context_log: str):
+        """Updates the context_log for a target."""
+        # ClickHouse updates are heavy, but infrequent updates are okay.
+        try:
+            # Escape single quotes for SQL
+            escaped_context = context_log.replace("'", "\\'")
+            await self.execute(f"ALTER TABLE scam_targets UPDATE context_log = '{escaped_context}' WHERE chat_id = {chat_id}")
+        except Exception as e:
+            logger.error(f"Error updating context for {chat_id}: {e}")
+
+    async def update_target_role(self, chat_id: int, role: str):
+        """Updates the target_role for a target."""
+        try:
+            escaped_role = role.replace("'", "\\'")
+            await self.execute(f"ALTER TABLE scam_targets UPDATE target_role = '{escaped_role}' WHERE chat_id = {chat_id}")
+        except Exception as e:
+            logger.error(f"Error updating role for {chat_id}: {e}")
+
+    async def add_target(self, chat_id: int, username: str = '', persona: str = 'default'):
+        """Adds a new target or updates existing."""
+        try:
+            exists = await self.query(f"SELECT count() FROM scam_targets WHERE chat_id = {chat_id}")
+            if exists[0][0] == 0:
+                 def _insert():
+                    client = self._get_client()
+                    client.insert('scam_targets', [[chat_id, username, 'active', persona, 'scammer', '', datetime.now(), 'Auto-added']], 
+                                  column_names=['chat_id', 'username', 'status', 'persona', 'target_role', 'context_log', 'created_at', 'notes'])
+                 await asyncio.to_thread(_insert)
+        except Exception as e:
+            logger.error(f"Error adding target: {e}")
 
     async def insert_message(self, 
                              chat_id: int, 

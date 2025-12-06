@@ -15,14 +15,25 @@ class Config:
     # Telegram
     API_ID_TG = int(os.getenv("API_ID_TG", "0"))
     API_HASH_TG = os.getenv("API_HASH_TG")
-    TARGET_USER_ID = os.getenv("TARGET_USER_ID")
+    
+    # Parse TARGET_USER_ID into a list of integers
+    _target_user_id_raw = os.getenv("TARGET_USER_ID", "")
+    TARGET_USER_IDS = []
+    if _target_user_id_raw:
+        try:
+            TARGET_USER_IDS = [int(uid.strip()) for uid in _target_user_id_raw.split(',') if uid.strip().isdigit()]
+        except Exception:
+             TARGET_USER_IDS = []
+    
+    # Keeping legacy TARGET_USER_ID for backward compatibility if needed (first one or None)
+    TARGET_USER_ID = TARGET_USER_IDS[0] if TARGET_USER_IDS else None
     
     # ClickHouse
     CLICKHOUSE_HOST = os.getenv("CLICKHOUSE_HOST", "localhost")
     CLICKHOUSE_PORT = int(os.getenv("CLICKHOUSE_PORT", "8123"))
     CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "default")
     CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD", "")
-    CLICKHOUSE_DB = os.getenv("CLICKHOUSE_DB", "default")
+    CLICKHOUSE_DB = os.getenv("CLICKHOUSE_DB", "scam_defender_db")
     CLICKHOUSE_SECURE = os.getenv("CLICKHOUSE_SECURE", "False").lower() == "true"
     
     # Vertex AI
@@ -42,7 +53,8 @@ class Config:
     VERTEX_UNIVERSE_DOMAIN = os.getenv("VERTEX_UNIVERSE_DOMAIN")
     
     # Model Config
-    MODEL_ID = "gemini-2.5-flash"
+    MODEL_ID = "gemini-2.0-flash-exp" # Fast chat model
+    ANALYSIS_MODEL_ID = "gemini-1.5-pro-002" # Strong analysis model
     
     # Bot Behavior
     REPLY_DELAY_MIN = 10.0  # Min seconds to wait before typing

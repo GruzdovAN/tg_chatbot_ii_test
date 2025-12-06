@@ -6,6 +6,9 @@ services:
     volumes:
       # Mount the Telegram session file to persist authentication
       - ./scam_defender_session.session:/app/scam_defender_session.session
+      # Mount source code for hot-reloading/dev
+      - ./src:/app/src
+      - ./scripts:/app/scripts
     env_file:
       # Load environment variables from the host
       - /home/agruzdov/.envs/.env

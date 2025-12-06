@@ -6,7 +6,7 @@ from google.genai import types
 from google.oauth2 import service_account
 
 from src.core.config import config
-from src.core.prompts import SYSTEM_INSTRUCTION
+from src.core.prompts import BASE_SYSTEM_INSTRUCTION, PERSONAS
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +58,7 @@ class AIEngine:
         )
         
         self.model_id = config.MODEL_ID
+        self.analysis_model_id = getattr(config, "ANALYSIS_MODEL_ID", "gemini-1.5-pro-002")
         
         # Configure tools (Code Execution)
         self.tools = [
@@ -90,11 +91,16 @@ class AIEngine:
     async def generate_response(self, 
                                 history: list[dict[str, Any]], 
                                 new_message: str,
-                                media_content: Any | None = None) -> dict[str, Any] | None:
+                                media_content: Any | None = None,
+                                persona: str = 'default') -> dict[str, Any] | None:
         """
         Generates a response from Gemini with thinking and code execution.
         Returns None or empty dict if generation fails.
         """
+        
+        # Construct System Instruction dynamically
+        persona_prompt = PERSONAS.get(persona, PERSONAS['default'])
+        system_instruction = BASE_SYSTEM_INSTRUCTION + "\n" + persona_prompt
         
         # System Prompt injection
         formatted_history = []
@@ -114,8 +120,8 @@ class AIEngine:
             tools=self.tools,
             safety_settings=self.safety_settings,
             thinking_config=self.thinking_config,
-            system_instruction=SYSTEM_INSTRUCTION,
-            temperature=1.0,
+            system_instruction=system_instruction,
+            temperature=1.3,
             top_p=0.95
         )
 

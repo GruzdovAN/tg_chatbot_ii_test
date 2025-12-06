@@ -2,6 +2,8 @@ import asyncio
 import logging
 import random
 
+from datetime import datetime, timedelta
+
 from telethon import TelegramClient, errors, events, types
 
 from src.core.ai_engine import AIEngine
@@ -21,9 +23,6 @@ class TelegramBot:
         if not self.api_id or not self.api_hash:
             raise ValueError("API_ID_TG and API_HASH_TG must be set in .env")
             
-        if self.target_user_id and self.target_user_id.isdigit():
-            self.target_user_id = int(self.target_user_id)
-            
         self.client = TelegramClient('scam_defender_session', self.api_id, self.api_hash)
         
         self.db = AsyncClickHouseClient()
@@ -31,6 +30,79 @@ class TelegramBot:
         
         # Lock to prevent race conditions in conversation
         self.processing_lock = asyncio.Lock()
+        
+        # Multi-user state storage
+        # Format: { chat_id: { "last_message_time": datetime, "last_sender": str, "next_check_time": datetime } }
+        self.chat_states = {}
+        
+        # Target Config Cache: { chat_id: { status, persona, target_role, context_log, ... } }
+        self.targets_cache = {}
+        self.last_cache_update = datetime.min
+
+    async def update_targets_cache(self):
+        """Refreshes the local cache of active targets from DB."""
+        # Reload every 60 seconds
+        if (datetime.now() - self.last_cache_update).total_seconds() < 60:
+            return
+
+        try:
+            self.last_cache_update = datetime.now()
+            active_targets = await self.db.get_active_targets()
+            
+            # Clear and rebuild cache
+            self.targets_cache = {
+                t['chat_id']: {'status': 'active', 'persona': t['persona']} 
+                for t in active_targets
+            }
+            logger.info(f"Refreshed targets cache. Active targets: {len(self.targets_cache)}")
+        except Exception as e:
+            logger.error(f"Failed to update targets cache: {e}")
+
+    async def get_cached_target_info(self, chat_id):
+        """Gets target info from cache or DB."""
+        await self.update_targets_cache()
+        
+        if chat_id in self.targets_cache:
+            # Fetch full details if missing (cache might only have partial info from get_active_targets)
+            # Actually get_active_targets only returns chat_id and persona.
+            # We need target_role and context_log too.
+            # Let's just use get_target_info if we need full details, or update get_active_targets.
+            # For filtering, cache is enough. For generation, we might need more.
+            # Let's fetch from DB if we are about to generate.
+            return self.targets_cache[chat_id]
+            
+        # If not in cache, might be new or inactive. Check DB once.
+        target_info = await self.db.get_target_info(chat_id)
+        if target_info:
+            if target_info['status'] == 'active':
+                 self.targets_cache[chat_id] = target_info
+            return target_info
+            
+        return None
+        
+    def get_chat_state(self, chat_id):
+        if chat_id not in self.chat_states:
+            self.chat_states[chat_id] = {
+                "last_message_time": None,
+                "last_sender": None,
+                "next_check_time": None
+            }
+        return self.chat_states[chat_id]
+
+    def schedule_next_check(self, chat_id):
+        """Calculates and logs the next proactive check time based on current state."""
+        state = self.get_chat_state(chat_id)
+        
+        if not state["last_message_time"] or not state["last_sender"]:
+            return
+
+        if state["last_sender"] == 'bot':
+            minutes_delay = random.uniform(config.PROACTIVE_DELAY_MIN_MINUTES, config.PROACTIVE_DELAY_MAX_MINUTES)
+            state["next_check_time"] = state["last_message_time"] + timedelta(minutes=minutes_delay)
+            logger.info(f"[Chat {chat_id}] State Updated: Last msg from BOT at {state['last_message_time'].strftime('%H:%M')}. Next proactive check at: {state['next_check_time'].strftime('%H:%M:%S')}")
+        else:
+            state["next_check_time"] = None
+            logger.info(f"[Chat {chat_id}] State Updated: Last msg from SCAMMER at {state['last_message_time'].strftime('%H:%M')}. Proactive check cancelled.")
 
     async def start(self):
         """Starts the bot and database."""
@@ -56,30 +128,67 @@ class TelegramBot:
             return
 
         logger.info("Running startup analysis...")
-        # Delegate to the proactive message handler which shares logic
-        await self.send_proactive_ai_message(STARTUP_TRIGGER_MESSAGE, is_startup=True)
+        
+        # Initialize in-memory cache
+        try:
+            history = await self.db.get_history(self.target_user_id, limit=1)
+            if history:
+                last_msg = history[-1]
+                self.last_message_time = last_msg['timestamp']
+                self.last_sender = last_msg['sender']
+                logger.info(f"Initialized cache: last_sender={self.last_sender}, time={self.last_message_time}")
+            else:
+                self.last_message_time = datetime.now()
+                self.last_sender = 'bot' # Assume bot started conversation if empty
+        except Exception as e:
+            logger.error(f"Failed to initialize cache from DB: {e}")
+            # Fallback to prevent scheduler crash
+            self.last_message_time = datetime.now()
+            self.last_sender = 'bot'
+        
+        # Calculate initial schedule immediately
+        # self.schedule_next_check(target_id) # This was causing NameError and is redundant
+
+        # Check if we should stay silent on startup (avoid repetition)
+        # This logic is now inside init_target_state or handled per target loop.
+        # Since on_startup iterates over targets and calls init_target_state, we don't need this block here.
+        pass
 
     async def send_proactive_ai_message(
-        self, system_prompt: str, is_startup: bool = False, last_content_check: str = ""
+        self, system_prompt: str, is_startup: bool = False, last_content_check: str = "", chat_id: int = None
     ):
         """
         Generates and sends a message to the target based on a system trigger.
-        Used by Startup analysis and Scheduler (silence breaker).
-        Returns the text of the sent message, or None if skipped/failed.
         """
+        # Determine target
+        target = chat_id if chat_id else self.target_user_id
+        
+        if not target:
+            logger.error("Cannot send proactive message: No target ID specified")
+            return None
+
         async with self.processing_lock:
             try:
                 # Retrieve History
-                history = await self.db.get_history(self.target_user_id, limit=20)
+                history = await self.db.get_history(target, limit=20)
                 
                 if not history and not is_startup:
                     # If scheduler runs but no history, weird.
                     return None
                 
                 # Call AI
+                # Fetch Persona and Context
+                target_info = await self.get_cached_target_info(target)
+                persona = target_info.get('persona', 'default') if target_info else 'default'
+                context_log = target_info.get('context_log', '') if target_info else ''
+                system_prompt_override = target_info.get('generated_system_prompt', '') if target_info else ''
+                
                 response = await self.ai.generate_response(
                     history=history,
-                    new_message=system_prompt
+                    new_message=system_prompt,
+                    persona=persona,
+                    context_log=context_log,
+                    system_prompt_override=system_prompt_override
                 )
                 
                 if not response:
@@ -113,7 +222,7 @@ class TelegramBot:
 
                 # Log to DB
                 await self.db.insert_message(
-                    chat_id=self.target_user_id,
+                    chat_id=target,
                     sender="bot",
                     content=reply_text,
                     thinking_process=f"[PROACTIVE] {thinking}",
@@ -124,10 +233,16 @@ class TelegramBot:
                     model=model_name
                 )
                 
+                # Update Cache
+                state = self.get_chat_state(target)
+                state["last_message_time"] = datetime.now()
+                state["last_sender"] = "bot"
+                self.schedule_next_check(target)
+                
                 # Send to Telegram
-                entity = await self.client.get_entity(self.target_user_id)
+                entity = await self.client.get_entity(target)
                 await self.client.send_message(entity, reply_text)
-                logger.info(f"Sent proactive message: {reply_text} (Cost: ${cost:.6f})")
+                logger.info(f"Sent proactive message to {target}: {reply_text} (Cost: ${cost:.6f})")
                 
                 return reply_text
 
@@ -139,10 +254,18 @@ class TelegramBot:
         """Handles incoming messages."""
         sender_id = event.sender_id
         
-        # Filter: Only respond to target scammer if defined, otherwise respond to all (dangerous!)
-        # Ideally we should strict filter.
-        if self.target_user_id and sender_id != self.target_user_id:
-             # Ignore others
+        # NEW: Log sender info to help user find IDs
+        try:
+            username = event.sender.username if hasattr(event.sender, 'username') else 'N/A'
+            logger.info(f"Incoming message from USERNAME=@{username} ID={sender_id}")
+        except:
+            pass
+
+        # Status Check & Filtering (Replaces config.TARGET_USER_IDS check)
+        target_info = await self.get_cached_target_info(sender_id)
+        
+        if not target_info or target_info.get('status') != 'active':
+            # Ignore unknown or non-active users
             return
 
         async with self.processing_lock:
@@ -173,11 +296,22 @@ class TelegramBot:
                     content=text,
                     media_type=media_type
                 )
+
+                # Update Cache
+                self.last_message_time = datetime.now()
+                self.last_sender = "scammer"
+                self.schedule_next_check(chat_id)
                 
                 # 2. Retrieve History (Context Re-hydration)
                 history = await self.db.get_history(chat_id, limit=20)
                 
                 # 3. Generate Response (Thinking...)
+                # Fetch Persona and Context from cached target info
+                target_info = await self.get_cached_target_info(chat_id)
+                persona = target_info.get('persona', 'default') if target_info else 'default'
+                context_log = target_info.get('context_log', '') if target_info else ''
+                system_prompt_override = target_info.get('generated_system_prompt', '') if target_info else ''
+                
                 # Emulate reading time (Configurable)
                 delay = random.uniform(config.REPLY_DELAY_MIN, config.REPLY_DELAY_MAX)
                 logger.info(f"Emulating reading time: {delay:.2f}s")
@@ -188,7 +322,10 @@ class TelegramBot:
                     # AI Generation
                     response = await self.ai.generate_response(
                         history=history,
-                        new_message=text
+                        new_message=text,
+                        persona=persona,
+                        context_log=context_log,
+                        system_prompt_override=system_prompt_override
                         # media_content=...
                     )
                     
@@ -220,6 +357,11 @@ class TelegramBot:
                         model=model_name
                     )
                     
+                    # Update Cache
+                    self.last_message_time = datetime.now()
+                    self.last_sender = "bot"
+                    self.schedule_next_check(chat_id)
+
                     # Emulate typing time based on length (Configurable)
                     typing_delay = min(len(reply_text) * config.TYPING_SPEED_CHAR_SEC, config.MAX_TYPING_DURATION)
                     logger.info(f"Emulating typing: {typing_delay:.2f}s")
