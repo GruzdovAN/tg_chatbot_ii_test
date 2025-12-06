@@ -1,13 +1,12 @@
 import asyncio
 import logging
-import sys
 import os
+import sys
 
 # Add project root to python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.core.database import AsyncClickHouseClient
-from src.core.config import config
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)

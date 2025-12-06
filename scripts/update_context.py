@@ -1,15 +1,15 @@
-import asyncio
 import argparse
+import asyncio
 import logging
-from datetime import datetime, timedelta
-import sys
 import os
+import sys
+from datetime import datetime, timedelta
 
 # Add src to path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from src.core.database import AsyncClickHouseClient
 from src.core.ai_engine import AIEngine
+from src.core.database import AsyncClickHouseClient
 from src.core.prompts import PERSONAS
 
 # Configure logging
@@ -54,7 +54,8 @@ async def update_context(days: int, target_id: int | None):
             
             # Get human readable persona name if key exists in PERSONAS dict keys
             # Actually the prompt expects the persona description or name.
-            # Let's pass the key, AI Engine knows PERSONAS? No, analyze_conversation_context uses the string passed as bot_persona.
+            # Let's pass the key, AI Engine knows PERSONAS? 
+            # No, analyze_conversation_context uses the string passed as bot_persona.
             # So we should pass the description or the key?
             # In ai_engine.py: prompt = f"Ты — **{bot_persona}**..."
             # If we pass 'caring_father', it's just a string. Better pass the description or a nice name.

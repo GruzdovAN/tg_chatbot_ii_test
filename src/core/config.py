@@ -33,7 +33,7 @@ class Config:
     CLICKHOUSE_PORT = int(os.getenv("CLICKHOUSE_PORT", "8123"))
     CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "default")
     CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD", "")
-    CLICKHOUSE_DB = os.getenv("CLICKHOUSE_DB", "scam_defender_db")
+    CLICKHOUSE_DB = os.getenv("CLICKHOUSE_DB", "chatbot") # Changed to 'chatbot'
     CLICKHOUSE_SECURE = os.getenv("CLICKHOUSE_SECURE", "False").lower() == "true"
     
     # Vertex AI
@@ -53,8 +53,8 @@ class Config:
     VERTEX_UNIVERSE_DOMAIN = os.getenv("VERTEX_UNIVERSE_DOMAIN")
     
     # Model Config
-    MODEL_ID = "gemini-2.0-flash-exp" # Fast chat model
-    ANALYSIS_MODEL_ID = "gemini-1.5-pro-002" # Strong analysis model
+    MODEL_ID = "gemini-2.5-flash" # Fast chat model
+    ANALYSIS_MODEL_ID = "gemini-3-pro-preview" # Strong analysis model
     
     # Bot Behavior
     REPLY_DELAY_MIN = 10.0  # Min seconds to wait before typing

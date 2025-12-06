@@ -1,6 +1,7 @@
-import pytest
 import asyncio
-from datetime import datetime
+
+import pytest
+
 
 @pytest.mark.asyncio
 @pytest.mark.integration

@@ -2,16 +2,14 @@ import asyncio
 import json
 import logging
 import os
-import random
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 # Add project root to python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.bot.telegram_client import TelegramBot
-from src.core.config import config
 from src.core.prompts import PROACTIVE_TRIGGER_MESSAGE
 
 # Configure logging
@@ -79,7 +77,10 @@ async def scheduler(bot: TelegramBot):
                 # Debug dump of chat states
                 log_msg = "Scheduler State Dump:\n"
                 for chat_id, state in current_chats:
-                    log_msg += f"  - Chat {chat_id}: Sender={state.get('last_sender')}, Next Check={state.get('next_check_time')}\n"
+                    log_msg += (
+                        f"  - Chat {chat_id}: Sender={state.get('last_sender')}, "
+                        f"Next Check={state.get('next_check_time')}\n"
+                    )
                 logger.info(log_msg.strip())
 
             for chat_id, state in current_chats:
@@ -89,7 +90,10 @@ async def scheduler(bot: TelegramBot):
                     continue
                 
                 if datetime.now() > next_check:
-                    logger.info(f"[Chat {chat_id}] Target time {next_check.strftime('%H:%M:%S')} reached. Checking history...")
+                    logger.info(
+                        f"[Chat {chat_id}] Target time {next_check.strftime('%H:%M:%S')} reached. "
+                        "Checking history..."
+                    )
                     
                     # Double check consecutive messages
                     full_history = await bot.db.get_history(chat_id, limit=5)
@@ -101,7 +105,10 @@ async def scheduler(bot: TelegramBot):
                             break
                             
                     if consecutive_bot_msgs >= 2:
-                        logger.info(f"[Chat {chat_id}] Too many consecutive bot messages. Skipping and cancelling schedule.")
+                        logger.info(
+                            f"[Chat {chat_id}] Too many consecutive bot messages. "
+                            "Skipping and cancelling schedule."
+                        )
                         state["next_check_time"] = None
                         continue
 
@@ -119,7 +126,12 @@ async def scheduler(bot: TelegramBot):
                     
                     # Send message (updates chat state internally)
                     # Note: send_proactive_ai_message needs to accept chat_id now!
-                    sent_text = await bot.send_proactive_ai_message(prompt, is_startup=False, last_content_check=last_proactive_content, chat_id=chat_id)
+                    sent_text = await bot.send_proactive_ai_message(
+                        prompt, 
+                        is_startup=False, 
+                        last_content_check=last_proactive_content, 
+                        chat_id=chat_id
+                    )
                     
                     if sent_text:
                         last_proactive_content = sent_text

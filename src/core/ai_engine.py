@@ -88,20 +88,99 @@ class AIEngine:
         # Thinking Config
         self.thinking_config = types.ThinkingConfig(include_thoughts=True)
 
+    async def analyze_style_and_context(self, 
+                                           history: list[dict[str, Any]], 
+                                           current_persona_prompt: str) -> dict[str, str]:
+        """
+        Analyzes chat history using a strong model to determine styles and refine the prompt.
+        Returns dict with keys: 'bot_style', 'target_style', 'suggested_prompt', 'context_log'.
+        """
+        if not history:
+            return {}
+
+        # Prepare history text
+        history_text = ""
+        for msg in history[-50:]: 
+            sender = "BOT" if msg['sender'] == 'bot' else "TARGET"
+            history_text += f"{sender}: {msg['content']}\n"
+
+        prompt = f"""
+Ты — эксперт по психологии общения.
+Проанализируй историю переписки и адаптируй поведение БОТА.
+
+ТЕКУЩИЙ ПРОМПТ БОТА:
+{current_persona_prompt}
+
+ИСТОРИЯ ПЕРЕПИСКИ:
+{history_text}
+
+ЗАДАНИЕ:
+1.  **Анализ Стиля Собеседника (Target)**: Психотип, эмоциональное состояние.
+2.  **Анализ Стиля Бота**: Насколько он соответствует роли?
+3.  **Ментальная Карта (Context)**: Факты, страхи, рычаги.
+4.  **Генерация Нового Промпта**: Напиши ОБНОВЛЕННЫЙ Системный Промпт от первого лица ("Ты — ...").
+
+ФОРМАТ ОТВЕТА (JSON):
+{{
+  "bot_style": "...",
+  "target_style": "...",
+  "context_log": "...",
+  "suggested_prompt": "..."
+}}
+"""
+        config = types.GenerateContentConfig(
+            temperature=0.5,
+            top_p=0.95,
+            response_mime_type="application/json"
+        )
+
+        try:
+            response = await self.client.aio.models.generate_content(
+                model=self.analysis_model_id,
+                contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
+                config=config
+            )
+            
+            if response.candidates and response.candidates[0].content.parts:
+                import json
+                text = response.candidates[0].content.parts[0].text.strip()
+                if text.startswith("```json"):
+                    text = text[7:-3]
+                return json.loads(text)
+            
+        except Exception as e:
+            logger.error(f"Error analyzing style: {e}")
+            
+        return {}
+
     async def generate_response(self, 
                                 history: list[dict[str, Any]], 
                                 new_message: str,
                                 media_content: Any | None = None,
-                                persona: str = 'default') -> dict[str, Any] | None:
+                                persona: str = 'default',
+                                context_log: str = "",
+                                system_prompt_override: str = "") -> dict[str, Any] | None:
         """
         Generates a response from Gemini with thinking and code execution.
         Returns None or empty dict if generation fails.
         """
         
-        # Construct System Instruction dynamically
-        persona_prompt = PERSONAS.get(persona, PERSONAS['default'])
-        system_instruction = BASE_SYSTEM_INSTRUCTION + "\n" + persona_prompt
+        # Construct System Instruction
+        base_instruction = system_prompt_override or PERSONAS.get(persona, PERSONAS['default'])
+
+        # 1. Base Technical Instructions (Always active)
+        system_instruction = BASE_SYSTEM_INSTRUCTION + "\n\n"
         
+        # 2. Persona / Long-Term Prompt
+        system_instruction += f"### ТВОЯ РОЛЬ И ИНСТРУКЦИИ:\n{base_instruction}\n\n"
+        
+        # 3. Current Context / Short-Term Memory
+        if context_log:
+            system_instruction += (
+                f"### АКТУАЛЬНЫЙ КОНТЕКСТ (ПАМЯТЬ):\n{context_log}\n\n"
+                "Используй этот контекст, чтобы не терять нить разговора."
+            )
+
         # System Prompt injection
         formatted_history = []
         for msg in history:

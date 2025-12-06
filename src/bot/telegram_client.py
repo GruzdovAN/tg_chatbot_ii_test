@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import random
-
 from datetime import datetime, timedelta
 
 from telethon import TelegramClient, errors, events, types
@@ -9,7 +8,6 @@ from telethon import TelegramClient, errors, events, types
 from src.core.ai_engine import AIEngine
 from src.core.config import config
 from src.core.database import AsyncClickHouseClient
-from src.core.prompts import STARTUP_TRIGGER_MESSAGE
 from src.utils.utils import calculate_llm_cost
 
 logger = logging.getLogger(__name__)
@@ -97,12 +95,33 @@ class TelegramBot:
             return
 
         if state["last_sender"] == 'bot':
-            minutes_delay = random.uniform(config.PROACTIVE_DELAY_MIN_MINUTES, config.PROACTIVE_DELAY_MAX_MINUTES)
+            # Fetch target info from cache to check for role-based delays
+            target_info = self.targets_cache.get(chat_id)
+            role = target_info.get('target_role', 'scammer') if target_info else 'scammer'
+            
+            # Adjust delay based on role
+            min_delay = config.PROACTIVE_DELAY_MIN_MINUTES
+            max_delay = config.PROACTIVE_DELAY_MAX_MINUTES
+            
+            if role != 'scammer':
+                # Slower pace for non-scammers (e.g. family)
+                min_delay *= 2
+                max_delay *= 2
+            
+            print(f"DEBUG: schedule_next_check for {chat_id}. Role: {role}. Delay range: {min_delay}-{max_delay}")
+            minutes_delay = random.uniform(min_delay, max_delay)
             state["next_check_time"] = state["last_message_time"] + timedelta(minutes=minutes_delay)
-            logger.info(f"[Chat {chat_id}] State Updated: Last msg from BOT at {state['last_message_time'].strftime('%H:%M')}. Next proactive check at: {state['next_check_time'].strftime('%H:%M:%S')}")
+            
+            logger.info(
+                f"[Chat {chat_id}] Next check scheduled for {state['next_check_time'].strftime('%H:%M:%S')} "
+                f"(Role: {role})"
+            )
         else:
             state["next_check_time"] = None
-            logger.info(f"[Chat {chat_id}] State Updated: Last msg from SCAMMER at {state['last_message_time'].strftime('%H:%M')}. Proactive check cancelled.")
+            logger.info(
+                f"[Chat {chat_id}] State Updated: Last msg from SCAMMER at "
+                f"{state['last_message_time'].strftime('%H:%M')}. Proactive check cancelled."
+            )
 
     async def start(self):
         """Starts the bot and database."""
@@ -123,36 +142,73 @@ class TelegramBot:
 
     async def on_startup(self):
         """Analyzes chat history on startup and proactively sends a message if needed."""
-        if not self.target_user_id:
-            logger.warning("Target user ID not set, skipping startup analysis.")
-            return
-
-        logger.info("Running startup analysis...")
+        logger.info("Running startup analysis for active targets...")
+        await self.update_targets_cache()
         
-        # Initialize in-memory cache
-        try:
-            history = await self.db.get_history(self.target_user_id, limit=1)
-            if history:
-                last_msg = history[-1]
-                self.last_message_time = last_msg['timestamp']
-                self.last_sender = last_msg['sender']
-                logger.info(f"Initialized cache: last_sender={self.last_sender}, time={self.last_message_time}")
-            else:
-                self.last_message_time = datetime.now()
-                self.last_sender = 'bot' # Assume bot started conversation if empty
-        except Exception as e:
-            logger.error(f"Failed to initialize cache from DB: {e}")
-            # Fallback to prevent scheduler crash
-            self.last_message_time = datetime.now()
-            self.last_sender = 'bot'
-        
-        # Calculate initial schedule immediately
-        # self.schedule_next_check(target_id) # This was causing NameError and is redundant
+        active_chats = list(self.targets_cache.keys())
+        if not active_chats and self.target_user_id:
+             active_chats = [self.target_user_id]
+             
+        for chat_id in active_chats:
+            try:
+                # Init state
+                history = await self.db.get_history(chat_id, limit=1)
+                state = self.get_chat_state(chat_id)
+                
+                # Get role/persona for this chat
+                target_info = self.targets_cache.get(chat_id)
+                target_role = target_info.get('target_role', 'scammer') if target_info else 'scammer'
+                bot_persona = target_info.get('persona', 'default') if target_info else 'default'
+                
+                # Need persona description to inject into prompt if PERSONAS has it
+                from src.core.prompts import PERSONAS
+                bot_persona_desc = PERSONAS.get(bot_persona, "Обычный человек")
+                
+                should_greet = False
+                reason = ""
+                
+                if history:
+                    last_msg = history[-1]
+                    state["last_message_time"] = last_msg['timestamp']
+                    state["last_sender"] = last_msg['sender']
+                    
+                    # Check silence duration
+                    minutes_since = (datetime.now() - state["last_message_time"]).total_seconds() / 60
+                    
+                    # If silent for > 2 hours, maybe send a startup greeting?
+                    if minutes_since > 120:
+                        should_greet = True
+                        reason = f"Silence detected ({int(minutes_since)}m)"
+                        
+                else:
+                    # No history? First run. Send greeting.
+                    state["last_message_time"] = datetime.now()
+                    state["last_sender"] = 'bot'
+                    should_greet = True
+                    reason = "No history found"
+                
+                if should_greet:
+                    logger.info(f"[Chat {chat_id}] {reason}. Initiating Role-based Greeting.")
+                    
+                    # Generate greeting prompt with EXPLICIT role injection
+                    startup_prompt = f"""
+[SYSTEM]: Ты только что включился/проснулся.
+Твоя задача — поздороваться с собеседником ({target_role}).
 
-        # Check if we should stay silent on startup (avoid repetition)
-        # This logic is now inside init_target_state or handled per target loop.
-        # Since on_startup iterates over targets and calls init_target_state, we don't need this block here.
-        pass
+ВАЖНО: ДЕЙСТВУЙ СТРОГО В РАМКАХ СВОЕЙ РОЛИ:
+{bot_persona_desc[:300]}...
+
+1. Кратко представься или начни разговор (В ОБРАЗЕ, не как бот!).
+2. Задай вопрос, основанный на контексте (если он есть) или общий вопрос, подходящий твоей роли.
+3. НЕ говори "Я тут новенький", если это не часть твоей роли.
+"""
+                    await self.send_proactive_ai_message(startup_prompt, is_startup=True, chat_id=chat_id)
+                    
+                # Schedule next check based on updated state
+                self.schedule_next_check(chat_id)
+                
+            except Exception as e:
+                logger.error(f"Error in startup for {chat_id}: {e}", exc_info=True)
 
     async def send_proactive_ai_message(
         self, system_prompt: str, is_startup: bool = False, last_content_check: str = "", chat_id: int = None
@@ -258,7 +314,7 @@ class TelegramBot:
         try:
             username = event.sender.username if hasattr(event.sender, 'username') else 'N/A'
             logger.info(f"Incoming message from USERNAME=@{username} ID={sender_id}")
-        except:
+        except Exception:
             pass
 
         # Status Check & Filtering (Replaces config.TARGET_USER_IDS check)

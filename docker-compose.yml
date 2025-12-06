@@ -9,6 +9,7 @@ services:
       # Mount source code for hot-reloading/dev
       - ./src:/app/src
       - ./scripts:/app/scripts
+      - ./tests:/app/tests
     env_file:
       # Load environment variables from the host
       - /home/agruzdov/.envs/.env
