@@ -37,9 +37,10 @@ def create_credentials():
         raise
 
 class AIEngine:
-    def __init__(self):
+    def __init__(self, db_client=None):
         self.project_id = config.VERTEX_PROJECT_ID
         self.location = config.VERTEX_LOCATION
+        self.db_client = db_client  # Optional DB client for dynamic personas
         
         if not self.project_id:
             logger.warning("VERTEX_PROJECT_ID not set. AI Engine might fail.")
@@ -101,8 +102,9 @@ class AIEngine:
         # Prepare history text
         history_text = ""
         for msg in history[-50:]: 
-            sender = "BOT" if msg['sender'] == 'bot' else "TARGET"
-            history_text += f"{sender}: {msg['content']}\n"
+            sender = msg.get('sender', 'user')
+            sender_label = "AGENT" if sender in ('agent', 'bot') else "USER"
+            history_text += f"{sender_label}: {msg['content']}\n"
 
         prompt = f"""
 Ты — эксперт по психологии общения.
@@ -184,7 +186,9 @@ class AIEngine:
         # System Prompt injection
         formatted_history = []
         for msg in history:
-            role = "user" if msg['sender'] == 'scammer' else "model"
+            # Universal: 'user' (собеседник) or 'agent'/'bot' (бот) -> 'user' or 'model' for Gemini
+            sender = msg.get('sender', 'user')
+            role = "user" if sender in ('user', 'scammer') else "model"
             parts = [types.Part(text=msg['content'])]
             formatted_history.append(types.Content(role=role, parts=parts))
             
@@ -238,6 +242,20 @@ class AIEngine:
             
             return {
                 "text": text_response.strip(),
+                "thinking": thinking.strip(),
+                "tool_calls": tool_calls_log.strip(),
+                "usage": {
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "model": self.model_id
+                }
+            }
+
+        except Exception as e:
+            logger.error(f"Error generating response: {e}")
+            # Return empty dict to indicate failure without fallback text
+            return {}
+         "text": text_response.strip(),
                 "thinking": thinking.strip(),
                 "tool_calls": tool_calls_log.strip(),
                 "usage": {

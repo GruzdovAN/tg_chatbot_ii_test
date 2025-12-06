@@ -24,7 +24,7 @@ class TelegramBot:
         self.client = TelegramClient('scam_defender_session', self.api_id, self.api_hash)
         
         self.db = AsyncClickHouseClient()
-        self.ai = AIEngine()
+        self.ai = AIEngine(db_client=self.db)  # Pass DB client for dynamic personas
         
         # Lock to prevent race conditions in conversation
         self.processing_lock = asyncio.Lock()

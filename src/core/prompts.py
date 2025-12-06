@@ -1,3 +1,7 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
 # Base System Prompt
 BASE_SYSTEM_INSTRUCTION = """
 Ты — пользователь Telegram. Твоя задача — поддерживать диалог в соответствии с твоей ролью и контекстом отношений.
@@ -12,7 +16,8 @@ BASE_SYSTEM_INSTRUCTION = """
 *   Действуй строго в рамках своей роли и "ментальной карты".
 """
 
-PERSONAS = {
+# Legacy hardcoded personas (fallback if DB is not available)
+PERSONAS_LEGACY = {
     "default": """
 ### Твой персонаж: "Обычный Собеседник"
 Ты — обычный человек. Общайся спокойно, дружелюбно.
@@ -48,8 +53,41 @@ PERSONAS = {
 """
 }
 
-# Legacy export for backward compatibility
-SYSTEM_INSTRUCTION = BASE_SYSTEM_INSTRUCTION + PERSONAS["scam_victim"]
+# Global cache for personas loaded from DB
+_personas_cache: dict[str, str] = {}
+_personas_cache_loaded = False
+
+
+def get_persona_prompt(persona_id: str, db_client=None) -> str:
+    """
+    Gets persona prompt from DB cache or legacy fallback.
+    If db_client is provided, will load from DB on first call.
+    """
+    global _personas_cache, _personas_cache_loaded
+
+    # Try to load from DB if available and not yet loaded
+    if db_client and not _personas_cache_loaded:
+        try:
+            personas = db_client.get_all_personas()
+            for p in personas:
+                _personas_cache[p["id"]] = p["system_prompt_template"] or ""
+            _personas_cache_loaded = True
+            logger.info(f"Loaded {len(_personas_cache)} personas from database")
+        except Exception as e:
+            logger.warning(f"Could not load personas from DB: {e}, using legacy fallback")
+
+    # Return from cache, or legacy fallback, or default
+    if persona_id in _personas_cache:
+        return _personas_cache[persona_id]
+    elif persona_id in PERSONAS_LEGACY:
+        return PERSONAS_LEGACY[persona_id]
+    else:
+        return PERSONAS_LEGACY.get("default", "")
+
+
+# Backward compatibility exports
+PERSONAS = PERSONAS_LEGACY  # For legacy code that uses PERSONAS dict
+SYSTEM_INSTRUCTION = BASE_SYSTEM_INSTRUCTION + PERSONAS_LEGACY["scam_victim"]
 
 STARTUP_TRIGGER_MESSAGE = """
 [SYSTEM]: Бот активирован. Проверь историю.
