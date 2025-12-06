@@ -115,7 +115,8 @@ class AIEngine:
             safety_settings=self.safety_settings,
             thinking_config=self.thinking_config,
             system_instruction=SYSTEM_INSTRUCTION,
-            temperature=0.7
+            temperature=1.0,
+            top_p=0.95
         )
 
         try:

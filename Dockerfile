@@ -33,3 +33,4 @@ COPY README.md .
 CMD ["uv", "run", "scripts/main.py"]
 
 
+
