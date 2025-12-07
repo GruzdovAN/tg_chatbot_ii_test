@@ -3,12 +3,23 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Try to load from specific path if it exists, otherwise trust system envs
-env_path = Path("/home/agruzdov/.envs/.env")
-if env_path.exists():
-    load_dotenv(env_path)
+# Определяем путь к .env файлу
+# Приоритет: 1) ENV_FILE переменная, 2) .env в корне проекта, 3) старый путь для обратной совместимости
+env_file_path = os.getenv("ENV_FILE")
+if env_file_path:
+    env_path = Path(env_file_path)
+elif Path(".env").exists():
+    env_path = Path(".env")
+elif Path("/home/agruzdov/.envs/.env").exists():
+    env_path = Path("/home/agruzdov/.envs/.env")
 else:
-    # Fallback: try loading .env from project root if present
+    env_path = None
+
+# Загружаем .env если найден
+if env_path and env_path.exists():
+    load_dotenv(env_path, override=True)
+else:
+    # Fallback: загружаем из системных переменных окружения
     load_dotenv()
 
 class Config:

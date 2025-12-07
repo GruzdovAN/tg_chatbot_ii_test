@@ -277,21 +277,46 @@ await db.upsert_conversation(
 
 ## 🐳 Запуск в Docker
 
-Для запуска в изолированном контейнере предусмотрен `Dockerfile` и `docker-compose`.
+Для запуска в изолированном контейнере предусмотрен `Dockerfile` и `docker-compose.yml`.
 
-1.  **Требования**:
-    *   Наличие файла сессии `scam_defender_session.session` в корне (нужно авторизоваться локально 1 раз).
-    *   Наличие файла переменных окружения `.env`.
+### Быстрый запуск
 
-2.  **Запуск**:
-    ```bash
-    docker-compose up --build -d
-    ```
-    
-    Это запустит бота в фоне. Для просмотра логов:
-    ```bash
-    docker-compose logs -f
-    ```
+```bash
+# Запуск с ClickHouse в Docker
+docker-compose up -d
+
+# Просмотр логов
+docker-compose logs -f
+```
+
+### Что включает docker-compose
+
+- **clickhouse** - сервис ClickHouse (автоматически запускается)
+- **scam-defender** - основной бот
+
+### Требования
+
+- Файл `.env` в корне проекта (скопируйте из `.env.example`)
+- Файл сессии `scam_defender_session.session` (создается при первом запуске)
+
+### Настройка
+
+1. Скопируйте `.env.example` в `.env` и заполните переменные
+2. Запустите: `docker-compose up -d`
+3. При первом запуске авторизуйтесь в Telegram (проверьте логи)
+
+### Использование скриптов
+
+```bash
+# Запуск через скрипт (с проверками)
+./scripts/run_docker.sh
+
+# Перезапуск
+docker-compose restart
+
+# Остановка
+docker-compose down
+```
 
 ## 🧪 Тестирование
 
