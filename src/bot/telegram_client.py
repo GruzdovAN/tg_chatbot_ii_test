@@ -1,6 +1,8 @@
 import asyncio
 import logging
 import random
+import os
+import pathlib
 from datetime import datetime, timedelta
 
 from telethon import TelegramClient, errors, events, types
@@ -21,7 +23,29 @@ class TelegramBot:
         if not self.api_id or not self.api_hash:
             raise ValueError("API_ID_TG and API_HASH_TG must be set in .env")
             
-        self.client = TelegramClient('scam_defender_session', self.api_id, self.api_hash)
+        # Определяем путь к сессии
+        # Приоритет:
+        # 1. Переменная окружения TELEGRAM_SESSION_PATH
+        # 2. Дефолт: scam_defender_session (текущая директория)
+        
+        env_session_path = os.getenv('TELEGRAM_SESSION_PATH')
+        
+        if env_session_path:
+            session_path = env_session_path
+        else:
+            session_path = 'scam_defender_session'
+            
+        # Если это путь к файлу с расширением, убираем его для Telethon
+        if session_path.endswith('.session'):
+            session_arg = session_path[:-8]
+            # Создаем директорию если нужно
+            pathlib.Path(session_path).parent.mkdir(parents=True, exist_ok=True)
+        else:
+            session_arg = session_path
+            
+        logger.info(f"Using session path: {session_arg}.session")
+
+        self.client = TelegramClient(session_arg, self.api_id, self.api_hash)
         
         self.db = AsyncClickHouseClient()
         self.ai = AIEngine(db_client=self.db)  # Pass DB client for dynamic personas

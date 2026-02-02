@@ -1,61 +1,33 @@
-services:
-  clickhouse:
-    image: clickhouse/clickhouse-server:latest
-    container_name: clickhouse
-    restart: unless-stopped
-    ports:
-      - "8123:8123"  # HTTP interface
-      - "9000:9000"  # Native interface
-    volumes:
-      - clickhouse_data:/var/lib/clickhouse
-      - clickhouse_logs:/var/log/clickhouse
-    environment:
-      - CLICKHOUSE_DB=chatbot
-      - CLICKHOUSE_USER=default
-      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:-}
-    ulimits:
-      nofile:
-        soft: 262144
-        hard: 262144
-    healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+version: '3.8'
 
+services:
   scam-defender:
     build: .
     container_name: scam-defender
     restart: unless-stopped
-    depends_on:
-      clickhouse:
-        condition: service_healthy
-    volumes:
-      # Mount the Telegram session file to persist authentication
-      - ./scam_defender_session.session:/app/scam_defender_session.session
-      # Mount source code for hot-reloading/dev
-      - ./src:/app/src
-      - ./scripts:/app/scripts
-      - ./tests:/app/tests
+    # depends_on:
+    #   - clickhouse  # Раскомментировать если ClickHouse в этом же compose
     env_file:
-      # Load environment variables from project root or ENV_FILE variable
-      - ${ENV_FILE:-.env}
+      - .env
     environment:
-      # ClickHouse connection (use service name when in docker network, localhost for host network)
-      - CLICKHOUSE_HOST=${CLICKHOUSE_HOST:-clickhouse}
-      - CLICKHOUSE_PORT=${CLICKHOUSE_PORT:-8123}
-      - CLICKHOUSE_DB=${CLICKHOUSE_DB:-chatbot}
-      - CLICKHOUSE_USER=${CLICKHOUSE_USER:-default}
-      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:-}
-    # Use bridge network to communicate with ClickHouse container
-    # Or use host network if ClickHouse is on host: network_mode: host
-    networks:
-      - app-network
+      - TELEGRAM_SESSION_PATH=/app/sessions/defender.session
+    volumes:
+      - /home/agruzdov/telegram_sessions:/app/sessions
+      - ./scam_defender_session.session:/app/scam_defender_session.session # Для обратной совместимости
+    
+    # Only needed if running ClickHouse locally via docker-compose
+    # networks:
+    #   - default
 
-volumes:
-  clickhouse_data:
-  clickhouse_logs:
-
-networks:
-  app-network:
-    driver: bridge
+  # clickhouse:
+  #   image: clickhouse/clickhouse-server
+  #   container_name: clickhouse-server
+  #   ports:
+  #     - "8123:8123"
+  #     - "9000:9000"
+  #   volumes:
+  #     - ./clickhouse_data:/var/lib/clickhouse
+  #   ulimits:
+  #     nofile:
+  #       soft: 262144
+  #       hard: 262144
